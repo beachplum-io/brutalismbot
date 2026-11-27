@@ -26,44 +26,40 @@ States:
   IsSelf:
     Type: Succeed
   GetGalleryImages:
-    Type: Map
-    Next: GetMessage
-    Items: "{% $Item.gallery_data.items.media_id ~> $map(function($v) { $Item.media_metadata ~> $lookup($v) }) %}"
-    ItemSelector:
-      Index: "{% $states.context.Map.Item.Index %}"
-      Url: "{% $states.context.Map.Item.Value.s.u %}"
-      Bucket: "{% $Bucket %}"
-      Key: >-
-        {% $Prefix
-        & '/' & ($states.context.Map.Item.Index ~> $string ~> $pad(-2, '0'))
-        & '/' & ($states.context.Map.Item.Value.s.u ~> $substringBefore('?') ~> $replace('https://preview.redd.it/', '')) %}
-    ItemProcessor:
-      StartAt: DownloadGalleryItem
-      States:
-        DownloadGalleryItem:
-          Type: Task
-          Resource: arn:aws:states:::lambda:invoke
-          End: true
-          Arguments:
-            FunctionName: brutalismbot-functions-s3-download
-            Payload: "{% $states.input %}"
-          Output: "{% $states.input %}"
+    Type: Pass
+    Next: EachItem
+    Output: >-
+      {% [$Item.gallery_data.items.media_id ~> $map(function($v, $i) { {
+        'Index': $i,
+        'Url': $lookup($Item.media_metadata, $v).s.u,
+        'Bucket': $Bucket,
+        'Key': (
+          $Prefix
+          & '/' & ($i ~> $string ~> $pad(-2, '0'))
+          & '/' & ($lookup($Item.media_metadata, $v).s.u ~> $substringBefore('?') ~> $replace('https://preview.redd.it/', ''))
+        )
+      } })] %}
   GetMediaPreviews:
+    Type: Pass
+    Next: EachItem
+    Output: >-
+      {% [$Item.preview.images.source.url ~> $map(function($v, $i) { {
+        'Index': $i,
+        'Url': $v,
+        'Bucket': $Bucket,
+        'Key': (
+          $Prefix
+          & '/' & ($i ~> $string ~> $pad(-2, '0'))
+          & '/' & ($v ~> $substringBefore('?') ~> $replace('https://preview.redd.it/', ''))
+        )
+      } })] %}
+  EachItem:
     Type: Map
     Next: GetMessage
-    Items: "{% $Item.preview.images %}"
-    ItemSelector:
-      Index: "{% $states.context.Map.Item.Index %}"
-      Url: "{% $states.input.Value.source.url %}"
-      Bucket: "{% $Bucket %}"
-      Key: >-
-        {% $Prefix
-        & '/' & ($states.context.Map.Item.Index ~> $string ~> $pad(-2, '0'))
-        & '/' & ($states.context.Map.Item.Value.source.url ~> $substringBefore('?') ~> $replace('https://preview.redd.it/', '')) %}
     ItemProcessor:
-      StartAt: DownloadMedia
+      StartAt: Download
       States:
-        DownloadMedia:
+        Download:
           Type: Task
           Resource: arn:aws:states:::lambda:invoke
           End: true
