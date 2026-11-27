@@ -38,9 +38,9 @@ locals {
   }
 }
 
-#################
-#   FUNCTIONS   #
-#################
+###################
+#   S3 DOWNLOAD   #
+###################
 
 data "archive_file" "s3_download" {
   type        = "zip"
@@ -89,8 +89,60 @@ resource "aws_lambda_function" "s3_download" {
   source_code_hash = data.archive_file.s3_download.output_base64sha256
 }
 
+##################
+#   S3 PRESIGN   #
+##################
+
+data "archive_file" "s3_presign" {
+  type        = "zip"
+  source_file = "${path.module}/s3-presign/index.rb"
+  output_path = "${path.module}/s3-presign/package.zip"
+}
+
+resource "aws_iam_role" "s3_presign" {
+  name = "${local.name}-s3-presign"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AssumeRole"
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "lambda.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_iam_role_policy" "s3_presign" {
+  for_each = {
+    S3 = {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "S3Write"
+        Effect   = "Allow"
+        Action   = "s3:GetObject"
+        Resource = "arn:aws:s3:::brutalismbot/*"
+      }]
+    }
+  }
+
+  name   = each.key
+  policy = jsonencode(each.value)
+  role   = aws_iam_role.s3_presign.id
+}
+
+resource "aws_lambda_function" "s3_presign" {
+  architectures    = ["arm64"]
+  filename         = data.archive_file.s3_presign.output_path
+  function_name    = "${local.name}-s3-presign"
+  handler          = "index.presign"
+  role             = aws_iam_role.s3_presign.arn
+  runtime          = "ruby4.0"
+  source_code_hash = data.archive_file.s3_presign.output_base64sha256
+}
+
 ###############
 #   OUTPUTS   #
 ###############
 
 output "s3_download" { value = aws_lambda_function.s3_download.arn }
+output "s3_presign" { value = aws_lambda_function.s3_presign.arn }
