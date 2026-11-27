@@ -50,6 +50,10 @@ data "aws_sqs_queue" "screen" {
   name = "brutalismbot-screen"
 }
 
+data "aws_s3_bucket" "bucket" {
+  bucket = "brutalismbot"
+}
+
 ###########
 #   SQS   #
 ###########
@@ -98,7 +102,7 @@ resource "aws_iam_role_policy" "states" {
         Sid      = "S3Access"
         Effect   = "Allow"
         Action   = "s3:PutObject"
-        Resource = "arn:aws:s3:::brutalismbot/reddit/*"
+        Resource = "${data.aws_s3_bucket.bucket.arn}/reddit/*"
       },
       {
         Sid      = "InvokeFunction"
@@ -121,6 +125,7 @@ resource "aws_sfn_state_machine" "states" {
   role_arn = aws_iam_role.states.arn
 
   definition = jsonencode(yamldecode(templatefile("${path.module}/states.asl.yaml", {
+    bucket    = data.aws_s3_bucket.bucket.id
     queue_url = data.aws_sqs_queue.screen.url
   })))
 }

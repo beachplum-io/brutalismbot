@@ -7,14 +7,14 @@ States:
     Resource: arn:aws:states:::aws-sdk:s3:putObject
     Next: MUX
     Arguments:
-      Bucket: brutalismbot
-      Key: "{% 'reddit/' & ($states.input.body ~> $parse).data.id & '.json' %}"
+      Bucket: ${bucket}
+      Key: "{% 'reddit/' & ($states.input.body ~> $parse).id & '.json' %}"
       Body: "{% $states.input.body %}"
       ContentType: application/json
     Assign:
-      Bucket: brutalismbot
-      Prefix: "{% 'reddit/' & ($states.input.body ~> $parse).data.id %}"
-      Item: "{% ($states.input.body ~> $parse).data %}"
+      Bucket: ${bucket}
+      Prefix: "{% 'reddit/' & ($states.input.body ~> $parse).id %}"
+      Item: "{% $states.input.body ~> $parse %}"
   MUX:
     Type: Choice
     Default: GetMediaPreviews
