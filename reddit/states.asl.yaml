@@ -26,44 +26,51 @@ States:
   IsSelf:
     Type: Succeed
   GetGalleryImages:
-    Type: Pass
+    Type: Map
     Next: GetMessage
-    Output: "{% $Item.gallery_data.items %}"
-    Assign:
-      Media: "{% $Item.gallery_data.items %}"
+    Items: "{% $Item.gallery_data.items.media_id ~> $map(function($v) { $Item.media_metadata ~> $lookup($v) }) %}"
+    ItemSelector:
+      Index: "{% $states.context.Map.Item.Index %}"
+      Url: "{% $states.context.Map.Item.Value.s.u %}"
+      Bucket: "{% $Bucket %}"
+      Key: >-
+        {% $Prefix
+        & '/' & ($states.context.Map.Item.Index ~> $string ~> $pad(-2, '0'))
+        & '/' & ($states.context.Map.Item.Value.s.u ~> $substringBefore('?') ~> $replace('https://preview.redd.it/', '')) %}
+    ItemProcessor:
+      StartAt: DownloadGalleryItem
+      States:
+        DownloadGalleryItem:
+          Type: Task
+          Resource: arn:aws:states:::lambda:invoke
+          End: true
+          Arguments:
+            FunctionName: brutalismbot-functions-s3-download
+            Payload: "{% $states.input %}"
+          Output: "{% $states.input %}"
   GetMediaPreviews:
     Type: Map
     Next: GetMessage
     Items: "{% $Item.preview.images %}"
     ItemSelector:
+      Index: "{% $states.context.Map.Item.Index %}"
+      Url: "{% $states.input.Value.source.url %}"
       Bucket: "{% $Bucket %}"
-      Prefix: "{% $Prefix & '/' & $states.context.Map.Item.Index ~> $string ~> $pad(-2, '0') %}"
-      Item: "{% $states.context.Map.Item.Value %}"
+      Key: >-
+        {% $Prefix
+        & '/' & ($states.context.Map.Item.Index ~> $string ~> $pad(-2, '0'))
+        & '/' & ($states.context.Map.Item.Value.source.url ~> $substringBefore('?') ~> $replace('https://preview.redd.it/', '')) %}
     ItemProcessor:
-      StartAt: EachImage
+      StartAt: DownloadMedia
       States:
-        EachImage:
-          Type: Map
+        DownloadMedia:
+          Type: Task
+          Resource: arn:aws:states:::lambda:invoke
           End: true
-          Items: "{% [$states.input.Item.source, $states.input.Item.resolutions ~> $reverse] %}"
-          ItemSelector:
-            Bucket: "{% $states.input.Bucket %}"
-            Key: >-
-              {% $states.input.Prefix
-              & '/' & ($states.context.Map.Item.Index ~> $string ~> $pad(-2, '0'))
-              & '/' & ($states.context.Map.Item.Value.url ~> $replace(/.*\//, '')) %}
-            Url: "{% $states.context.Map.Item.Value.url %}"
-          ItemProcessor:
-            StartAt: Download
-            States:
-              Download:
-                Type: Task
-                Resource: arn:aws:states:::lambda:invoke
-                End: true
-                Arguments:
-                  FunctionName: brutalismbot-functions-s3-download
-                  Payload: "{% $states.input %}"
-                Output: "{% $states.input %}"
+          Arguments:
+            FunctionName: brutalismbot-functions-s3-download
+            Payload: "{% $states.input %}"
+          Output: "{% $states.input %}"
   GetMessage:
     Type: Pass
     Next: SQS:SendMessage
