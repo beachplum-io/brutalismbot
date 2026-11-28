@@ -42,12 +42,12 @@ locals {
 #   DATA   #
 ############
 
-data "aws_lambda_function" "s3_download" {
-  function_name = "brutalismbot-functions-s3-download"
+data "aws_dynamodb_table" "table" {
+  name = "brutalismbot"
 }
 
-data "aws_sqs_queue" "screen" {
-  name = "brutalismbot-screen"
+data "aws_lambda_function" "s3_download" {
+  function_name = "brutalismbot-functions-s3-download"
 }
 
 data "aws_s3_bucket" "bucket" {
@@ -92,32 +92,39 @@ resource "aws_iam_role" "states" {
 }
 
 resource "aws_iam_role_policy" "states" {
-  name = aws_iam_role.states.name
-  role = aws_iam_role.states.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [
-      {
-        Sid      = "S3Access"
+  for_each = {
+    dynamodb = {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "DynamoDB"
         Effect   = "Allow"
-        Action   = "s3:PutObject"
-        Resource = "${data.aws_s3_bucket.bucket.arn}/reddit/*"
-      },
-      {
-        Sid      = "InvokeFunction"
+        Action   = "dynamodb:PutItem"
+        Resource = data.aws_dynamodb_table.table.arn
+      }]
+    }
+    lambda = {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "Lambda"
         Effect   = "Allow"
         Action   = "lambda:InvokeFunction"
         Resource = data.aws_lambda_function.s3_download.arn
-      },
-      {
-        Sid      = "Enqueue"
+      }]
+    }
+    s3 = {
+      Version = "2012-10-17"
+      Statement = [{
+        Sid      = "S3"
         Effect   = "Allow"
-        Action   = "sqs:SendMessage"
-        Resource = data.aws_sqs_queue.screen.arn
-      }
-    ]
-  })
+        Action   = "s3:PutObject"
+        Resource = "${data.aws_s3_bucket.bucket.arn}/reddit/*"
+      }]
+    }
+  }
+
+  name   = each.key
+  role   = aws_iam_role.states.id
+  policy = jsonencode(each.value)
 }
 
 resource "aws_sfn_state_machine" "states" {
@@ -125,8 +132,8 @@ resource "aws_sfn_state_machine" "states" {
   role_arn = aws_iam_role.states.arn
 
   definition = jsonencode(yamldecode(templatefile("${path.module}/states.asl.yaml", {
-    bucket    = data.aws_s3_bucket.bucket.id
-    queue_url = data.aws_sqs_queue.screen.url
+    bucket     = data.aws_s3_bucket.bucket.id
+    table_name = data.aws_dynamodb_table.table.name
   })))
 }
 
@@ -184,6 +191,12 @@ resource "aws_pipes_pipe" "pipes" {
   role_arn = aws_iam_role.pipes.arn
   source   = aws_sqs_queue.queue.arn
   target   = aws_sfn_state_machine.states.arn
+
+  source_parameters {
+    sqs_queue_parameters {
+      batch_size = 1
+    }
+  }
 
   target_parameters {
     step_function_state_machine_parameters {

@@ -55,7 +55,7 @@ States:
       } })] %}
   EachItem:
     Type: Map
-    Next: GetMessage
+    Next: DynamoDB::PutItem
     ItemProcessor:
       StartAt: Download
       States:
@@ -67,21 +67,27 @@ States:
             FunctionName: brutalismbot-functions-s3-download
             Payload: "{% $states.input %}"
           Output: "{% $states.input %}"
-  GetMessage:
-    Type: Pass
-    Next: SQS:SendMessage
     Output:
-      CreatedAt: "{% $Item.created * 1000 ~> $fromMillis() %}"
-      ExecutionId: "{% $states.context.Execution.Id %}"
-      Json: "{% $Item ~> $string %}"
-      Media: "{% $states.input ~> $string %}"
-      Id: "{% $Item.id %}"
-      Title: "{% $Item.title %}"
-      Permalink: "{% $Item.permalink %}"
-  SQS:SendMessage:
+      Id:
+        S: "{% 'r/brutalism/' & $Item.id %}"
+      Kind:
+        S: reddit.post
+      CreatedAt:
+        S: "{% $Item.created * 1000 ~> $fromMillis() %}"
+      ExecutionId:
+        S: "{% $states.context.Execution.Id %}"
+      Json:
+        S: "{% $Item ~> $string %}"
+      Media:
+        S: "{% $states.result ~> $string %}"
+      Title:
+        S: "{% $Item.title %}"
+      Permalink:
+        S: "{% 'https://reddit.com' & $Item.permalink %}"
+  DynamoDB::PutItem:
     Type: Task
-    Resource: arn:aws:states:::aws-sdk:sqs:sendMessage
+    Resource: arn:aws:states:::aws-sdk:dynamodb:putItem
     End: true
     Arguments:
-      QueueUrl: ${queue_url}
-      MessageBody: "{% $states.input ~> $string %}"
+      TableName: ${table_name}
+      Item: "{% $states.input %}"

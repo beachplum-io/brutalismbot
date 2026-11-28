@@ -1,6 +1,84 @@
 ---
 QueryLanguage: JSONata
-StartAt: Pass
+StartAt: GetItem
 States:
-  Pass:
-    Type: Succeed
+  GetItem:
+    Type: Pass
+    Next: GetMedia
+    Output: "{% $states.input.body ~> $parse %}"
+  GetMedia:
+    Type: Pass
+    Next: GetCards
+    Output: "{% $states.input.Media ~> $parse %}"
+    Assign:
+      Title: "{% $states.input.Title %}"
+      Permalink: "{% $states.input.Permalink %}"
+  GetCards:
+    Type: Map
+    Next: SliceCards
+    ItemProcessor:
+      StartAt: GetPresignedUrl
+      States:
+        GetPresignedUrl:
+          Type: Task
+          Resource: arn:aws:states:::lambda:invoke
+          End: true
+          Arguments:
+            FunctionName: brutalismbot-functions-s3-presign
+            Payload: "{% $states.input %}"
+          Output:
+            type: card
+            hero_image:
+              type: image
+              image_url: "{% $states.result.Payload %}"
+              alt_text: "{% $Title %}"
+  SliceCards:
+    Type: Task
+    Resource: arn:aws:states:::lambda:invoke
+    End: true
+    Arguments:
+      FunctionName: brutalismbot-functions-slice
+      Payload:
+        Items: "{% $states.input %}"
+        Size: 10
+    Output: >-
+      {% {
+        'text': $Title,
+        'blocks': [
+          ($states.result.Payload ~> $map(function($v) { { 'type': 'carousel', 'elements': $v } })),
+          { 'type': 'context', 'elements': [{ 'type': 'mrkdwn', 'text': '<' & $Permalink & '|' & $Title & '>' }] }
+        ] ~> $reduce($append)
+      } %}
+
+  # SliceCards?:
+  #   Type: Choice
+  #   Default: NoSlice
+  #   Choices:
+  #     - Next: Slice
+  #       Condition: "{% $states.input ~> $count > 10 %}"
+  # NoSlice:
+  #   Type: Pass
+  #   End: true
+  #   Output:
+  #     text: "{% $Title %}"
+  #     blocks:
+  #       - type: carousel
+  #         elements: "{% $states.input %}"
+  #       - type: context
+  #         elements:
+  #           - type: mrkdwn
+  #             text: "{% '<' & $Permalink & '|' & $Title & '>' %}"
+  # Slice:
+  #   Type: Pass
+  #   End: true
+  #   Output:
+  #     text: "{% $Title %}"
+  #     blocks:
+  #       - type: carousel
+  #         elements: "{% $states.input[[0..9]] %}"
+  #       - type: carousel
+  #         elements: "{% $states.input[[10..19]] %}"
+  #       - type: context
+  #         elements:
+  #           - type: mrkdwn
+  #             text: "{% '<' & $Permalink & '|' & $Title & '>' %}"

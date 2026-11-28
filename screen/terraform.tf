@@ -38,23 +38,20 @@ locals {
   }
 }
 
-###########
-#   SQS   #
-###########
+############
+#   DATA   #
+############
 
-resource "aws_sqs_queue" "queue" {
-  # message_retention_seconds = 1209600 # 14 days (max)
-  name = local.name
-
-  redrive_policy = jsonencode({
-    deadLetterTargetArn = aws_sqs_queue.dlq.arn
-    maxReceiveCount     = 3
-  })
+data "aws_dynamodb_table" "table" {
+  name = "brutalismbot"
 }
 
-resource "aws_sqs_queue" "dlq" {
-  # message_retention_seconds = 1209600 # 14 days (max)
-  name = "${local.name}-dlq"
+data "aws_lambda_function" "s3_presign" {
+  function_name = "brutalismbot-functions-s3-presign"
+}
+
+data "aws_lambda_function" "slice" {
+  function_name = "brutalismbot-functions-slice"
 }
 
 ######################
@@ -75,16 +72,23 @@ resource "aws_iam_role" "states" {
   })
 }
 
-# resource "aws_iam_role_policy" "states" {
-#   name = aws_iam_role.states.name
-#   role = aws_iam_role.states.id
+resource "aws_iam_role_policy" "states" {
+  name = aws_iam_role.states.name
+  role = aws_iam_role.states.id
 
-#   policy = jsonencode({
-#     Version = "2012-10-17"
-#     Statement = [
-#     ]
-#   })
-# }
+  policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid    = "S3Presign"
+      Effect = "Allow"
+      Action = "lambda:InvokeFunction"
+      Resource = [
+        data.aws_lambda_function.s3_presign.arn,
+        data.aws_lambda_function.slice.arn,
+      ]
+    }]
+  })
+}
 
 resource "aws_sfn_state_machine" "states" {
   definition = jsonencode(yamldecode(file("${path.module}/states.asl.yaml")))
