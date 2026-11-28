@@ -140,9 +140,43 @@ resource "aws_lambda_function" "s3_presign" {
   source_code_hash = data.archive_file.s3_presign.output_base64sha256
 }
 
+#############
+#   SLICE   #
+#############
+
+data "archive_file" "slice" {
+  type        = "zip"
+  source_file = "${path.module}/slice/index.rb"
+  output_path = "${path.module}/slice/package.zip"
+}
+
+resource "aws_iam_role" "slice" {
+  name = "${local.name}-slice"
+  assume_role_policy = jsonencode({
+    Version = "2012-10-17"
+    Statement = [{
+      Sid       = "AssumeRole"
+      Effect    = "Allow"
+      Action    = "sts:AssumeRole"
+      Principal = { Service = "lambda.amazonaws.com" }
+    }]
+  })
+}
+
+resource "aws_lambda_function" "slice" {
+  architectures    = ["arm64"]
+  filename         = data.archive_file.slice.output_path
+  function_name    = "${local.name}-slice"
+  handler          = "index.slice"
+  role             = aws_iam_role.slice.arn
+  runtime          = "ruby4.0"
+  source_code_hash = data.archive_file.slice.output_base64sha256
+}
+
 ###############
 #   OUTPUTS   #
 ###############
 
 output "s3_download" { value = aws_lambda_function.s3_download.arn }
 output "s3_presign" { value = aws_lambda_function.s3_presign.arn }
+output "slice" { value = aws_lambda_function.slice.arn }
