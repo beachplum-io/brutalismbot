@@ -116,16 +116,17 @@ resource "aws_iam_role" "pipes" {
 
 resource "aws_iam_role_policy" "pipes" {
   for_each = {
-    sqs = {
+    dynamodb = {
       Version = "2012-10-17"
       Statement = [{
-        Sid      = "StartExection"
+        Sid      = "ReadStream"
         Effect   = "Allow"
-        Resource = aws_sqs_queue.queue.arn
+        Resource = data.aws_dynamodb_table.table.stream_arn
         Action = [
-          "sqs:DeleteMessage",
-          "sqs:GetQueueAttributes",
-          "sqs:ReceiveMessage",
+          "dynamodb:DescribeStream",
+          "dynamodb:GetRecords",
+          "dynamodb:GetShardIterator",
+          "dynamodb:ListStreams",
         ]
       }]
     }
@@ -146,10 +147,34 @@ resource "aws_iam_role_policy" "pipes" {
 }
 
 resource "aws_pipes_pipe" "pipes" {
-  name     = local.name
-  role_arn = aws_iam_role.pipes.arn
-  source   = aws_sqs_queue.queue.arn
-  target   = aws_sfn_state_machine.states.arn
+  desired_state = "STOPPED"
+  name          = local.name
+  role_arn      = aws_iam_role.pipes.arn
+  source        = data.aws_dynamodb_table.table.stream_arn
+  target        = aws_sfn_state_machine.states.arn
+
+  log_configuration {
+    include_execution_data = []
+    level                  = "OFF"
+  }
+
+  source_parameters {
+    dynamodb_stream_parameters {
+      batch_size                    = 1
+      starting_position             = "LATEST"
+      maximum_record_age_in_seconds = -1
+      maximum_retry_attempts        = -1
+    }
+
+    filter_criteria {
+      filter {
+        pattern = jsonencode({
+          eventName = ["INSERT"]
+          dynamodb  = { Keys = { Kind = { S = ["reddit.post"] } } }
+        })
+      }
+    }
+  }
 
   target_parameters {
     step_function_state_machine_parameters {

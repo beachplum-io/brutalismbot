@@ -1,18 +1,14 @@
 ---
 QueryLanguage: JSONata
-StartAt: GetItem
+StartAt: GetMedia
 States:
-  GetItem:
-    Type: Pass
-    Next: GetMedia
-    Output: "{% $states.input.body ~> $parse %}"
   GetMedia:
     Type: Pass
     Next: GetCards
-    Output: "{% $states.input.Media ~> $parse %}"
+    Output: "{% $states.input.dynamodb.NewImage.Media.S ~> $parse %}"
     Assign:
-      Title: "{% $states.input.Title %}"
-      Permalink: "{% $states.input.Permalink %}"
+      Title: "{% $states.input.dynamodb.NewImage.Title.S %}"
+      Permalink: "{% $states.input.dynamodb.NewImage.Permalink.S %}"
   GetCards:
     Type: Map
     Next: SliceCards
@@ -49,36 +45,3 @@ States:
           { 'type': 'context', 'elements': [{ 'type': 'mrkdwn', 'text': '<' & $Permalink & '|' & $Title & '>' }] }
         ] ~> $reduce($append)
       } %}
-
-  # SliceCards?:
-  #   Type: Choice
-  #   Default: NoSlice
-  #   Choices:
-  #     - Next: Slice
-  #       Condition: "{% $states.input ~> $count > 10 %}"
-  # NoSlice:
-  #   Type: Pass
-  #   End: true
-  #   Output:
-  #     text: "{% $Title %}"
-  #     blocks:
-  #       - type: carousel
-  #         elements: "{% $states.input %}"
-  #       - type: context
-  #         elements:
-  #           - type: mrkdwn
-  #             text: "{% '<' & $Permalink & '|' & $Title & '>' %}"
-  # Slice:
-  #   Type: Pass
-  #   End: true
-  #   Output:
-  #     text: "{% $Title %}"
-  #     blocks:
-  #       - type: carousel
-  #         elements: "{% $states.input[[0..9]] %}"
-  #       - type: carousel
-  #         elements: "{% $states.input[[10..19]] %}"
-  #       - type: context
-  #         elements:
-  #           - type: mrkdwn
-  #             text: "{% '<' & $Permalink & '|' & $Title & '>' %}"

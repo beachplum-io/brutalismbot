@@ -50,7 +50,7 @@ States:
         'Key': (
           $Prefix
           & '/' & ($i ~> $string ~> $pad(-2, '0'))
-          & '/' & ($v ~> $substringBefore('?') ~> $replace('https://preview.redd.it/', ''))
+          & '/' & ($v ~> $substringBefore('?') ~> $replace(/https:\/\/.*\.redd\.it\//, ''))
         )
       } })] %}
   EachItem:
