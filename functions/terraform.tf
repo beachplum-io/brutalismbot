@@ -84,9 +84,11 @@ resource "aws_lambda_function" "s3_download" {
   filename         = data.archive_file.s3_download.output_path
   function_name    = "${local.name}-s3-download"
   handler          = "index.download"
+  memory_size      = 1024
   role             = aws_iam_role.s3_download.arn
   runtime          = "ruby4.0"
   source_code_hash = data.archive_file.s3_download.output_base64sha256
+  timeout          = 60
 }
 
 ##################
