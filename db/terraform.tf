@@ -57,13 +57,31 @@ resource "aws_dynamodb_table" "table" {
 
   dynamic "attribute" {
     for_each = {
-      Id   = "S"
-      Kind = "S"
+      Id        = "S"
+      Kind      = "S"
+      CreatedAt = "S"
     }
 
     content {
       name = attribute.key
       type = attribute.value
+    }
+  }
+
+  global_secondary_index {
+    name            = "Kind"
+    projection_type = "ALL"
+    read_capacity   = 0
+    write_capacity  = 0
+
+    key_schema {
+      attribute_name = "Kind"
+      key_type       = "HASH"
+    }
+
+    key_schema {
+      attribute_name = "CreatedAt"
+      key_type       = "RANGE"
     }
   }
 
