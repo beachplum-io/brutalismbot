@@ -1,47 +1,140 @@
 ---
 QueryLanguage: JSONata
-StartAt: GetMedia
+StartAt: GetCursor
 States:
-  GetMedia:
-    Type: Pass
-    Next: GetCards
-    Output: "{% $states.input.dynamodb.NewImage.Media.S ~> $parse %}"
-    Assign:
-      Title: "{% $states.input.dynamodb.NewImage.Title.S %}"
-      Permalink: "{% $states.input.dynamodb.NewImage.Permalink.S %}"
-  GetCards:
-    Type: Map
-    Next: SliceCards
-    ItemProcessor:
-      StartAt: GetPresignedUrl
-      States:
-        GetPresignedUrl:
-          Type: Task
-          Resource: arn:aws:states:::lambda:invoke
-          End: true
-          Arguments:
-            FunctionName: brutalismbot-functions-s3-presign
-            Payload: "{% $states.input %}"
-          Output:
-            type: card
-            hero_image:
-              type: image
-              image_url: "{% $states.result.Payload %}"
-              alt_text: "{% $Title %}"
-  SliceCards:
+  GetCursor:
     Type: Task
-    Resource: arn:aws:states:::lambda:invoke
+    Resource: arn:aws:states:::aws-sdk:dynamodb:getItem
+    Next: GetPost
+    Arguments:
+      TableName: ${table_name}
+      Key:
+        Id:
+          S: r/brutalism
+        Kind:
+          S: cursor
+      ProjectionExpression: "#CreatedAt"
+      ExpressionAttributeNames:
+        "#CreatedAt": CreatedAt
+    Assign:
+      CreatedAt: "{% $states.result.Item.CreatedAt.S %}"
+  GetPost:
+    Type: Task
+    Resource: arn:aws:states:::aws-sdk:dynamodb:query
+    Next: GetMessage
+    Arguments:
+      TableName: ${table_name}
+      IndexName: Kind
+      Limit: 1
+      KeyConditionExpression: "#Kind=:Kind AND #CreatedAt>:CreatedAt"
+      ProjectionExpression: "#Id,#Kind,#Media,#Permalink,#Title"
+      ExpressionAttributeNames:
+        "#CreatedAt": CreatedAt
+        "#Id": Id
+        "#Kind": Kind
+        "#Media": Media
+        "#Permalink": Permalink
+        "#Title": Title
+      ExpressionAttributeValues:
+        ":Kind":
+            S: reddit.post
+        ":CreatedAt":
+            S: "{% $CreatedAt %}"
+    Output: "{% $states.result.Items.Media.S ~> $parse %}"
+    Assign:
+      Id: "{% $states.result.Items.Id.S %}"
+      Kind: "{% $states.result.Items.Kind.S %}"
+      Media: "{% $states.result.Items.Media.S ~> $parse %}"
+      Permalink: "{% $states.result.Items.Permalink.S %}"
+      Title: "{% $states.result.Items.Title.S %}"
+  GetMessage:
+    Type: Parallel
+    Next: SendMessage
+    Branches:
+      - StartAt: GetCards
+        States:
+          GetCards:
+            Type: Map
+            Next: SliceCards
+            ItemProcessor:
+              StartAt: GetPresignedUrl
+              States:
+                GetPresignedUrl:
+                  Type: Task
+                  Resource: arn:aws:states:::lambda:invoke
+                  End: true
+                  Arguments:
+                    FunctionName: brutalismbot-functions-s3-presign
+                    Payload: "{% $states.input %}"
+                  Output:
+                    type: card
+                    hero_image:
+                      type: image
+                      image_url: "{% $states.result.Payload %}"
+                      alt_text: "{% $Title %}"
+          SliceCards:
+            Type: Task
+            Resource: arn:aws:states:::lambda:invoke
+            End: true
+            Arguments:
+              FunctionName: brutalismbot-functions-slice
+              Payload:
+                Items: "{% $states.input %}"
+                Size: 10
+            Output: "{% ($states.result.Payload ~> $map(function($v) { { 'type': 'carousel', 'elements': $v } })) %}"
+      - StartAt: GetContextActions
+        States:
+          GetContextActions:
+            Type: Pass
+            End: true
+            Output:
+              - type: context
+                elements:
+                  - type: mrkdwn
+                    text: "{% '<' & $Permalink & '|' & $Title & '>' %}"
+              - type: actions
+                elements:
+                  - type: button
+                    action_id: screen_accept
+                    value: "{% { 'Id': { 'S': $Id }, 'Kind': { 'S': $Kind } } ~> $string %}"
+                    text:
+                      type: plain_text
+                      text: Accept
+                  - type: button
+                    action_id: screen_reject
+                    style: danger
+                    value: "{% { 'Id': { 'S': $Id }, 'Kind': { 'S': $Kind } } ~> $string %}"
+                    text:
+                      type: plain_text
+                      text: Reject
+                    confirm:
+                      style: danger
+                      title:
+                        type: plain_text
+                        text: Are you sure?
+                      text:
+                        type: plain_text
+                        text: This cannot be undone
+                      confirm:
+                        type: plain_text
+                        text: Reject
+                      deny:
+                        type: plain_text
+                        text: Cancel
+    Output:
+      channel: CHADHTV63
+      text: "{% $Title %}"
+      blocks: "{% $states.result ~> $reduce($append) %}"
+      unfurl_links: false
+  SendMessage:
+    Type: Task
+    Resource: arn:aws:states:::http:invoke
     End: true
     Arguments:
-      FunctionName: brutalismbot-functions-slice
-      Payload:
-        Items: "{% $states.input %}"
-        Size: 10
-    Output: >-
-      {% {
-        'text': $Title,
-        'blocks': [
-          ($states.result.Payload ~> $map(function($v) { { 'type': 'carousel', 'elements': $v } })),
-          { 'type': 'context', 'elements': [{ 'type': 'mrkdwn', 'text': '<' & $Permalink & '|' & $Title & '>' }] }
-        ] ~> $reduce($append)
-      } %}
+      ApiEndpoint: https://slack.com/api/chat.postMessage
+      Method: POST
+      InvocationConfig:
+        ConnectionArn: ${connection_arn}
+      Headers:
+        Content-Type: application/json; charset=utf-8
+      RequestBody: "{% $states.input %}"

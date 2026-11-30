@@ -24,6 +24,15 @@ provider "aws" {
   }
 }
 
+#################
+#   VARIABLES   #
+#################
+
+variable "slack_api_token" {
+  type      = string
+  sensitive = true
+}
+
 ##############
 #   LOCALS   #
 ##############
@@ -54,6 +63,23 @@ data "aws_lambda_function" "slice" {
   function_name = "brutalismbot-functions-slice"
 }
 
+###################
+#   EVENTBRIDGE   #
+###################
+
+resource "aws_cloudwatch_event_connection" "slack" {
+  name               = local.name
+  description        = "${local.name} Slack API connection"
+  authorization_type = "API_KEY"
+
+  auth_parameters {
+    api_key {
+      key   = "authorization"
+      value = "Bearer ${var.slack_api_token}"
+    }
+  }
+}
+
 ######################
 #   STEP FUNCTIONS   #
 ######################
@@ -73,114 +99,71 @@ resource "aws_iam_role" "states" {
 }
 
 resource "aws_iam_role_policy" "states" {
-  name = aws_iam_role.states.name
-  role = aws_iam_role.states.id
-
-  policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid    = "S3Presign"
-      Effect = "Allow"
-      Action = "lambda:InvokeFunction"
-      Resource = [
-        data.aws_lambda_function.s3_presign.arn,
-        data.aws_lambda_function.slice.arn,
-      ]
-    }]
-  })
-}
-
-resource "aws_sfn_state_machine" "states" {
-  definition = jsonencode(yamldecode(file("${path.module}/states.asl.yaml")))
-  name       = local.name
-  role_arn   = aws_iam_role.states.arn
-}
-
-#############
-#   PIPES   #
-#############
-
-resource "aws_iam_role" "pipes" {
-  name = "${local.name}-pipes"
-
-  assume_role_policy = jsonencode({
-    Version = "2012-10-17"
-    Statement = [{
-      Sid       = "AssumeRole"
-      Effect    = "Allow"
-      Action    = "sts:AssumeRole"
-      Principal = { Service = "pipes.amazonaws.com" }
-    }]
-  })
-}
-
-resource "aws_iam_role_policy" "pipes" {
   for_each = {
-    dynamodb = {
+    DynamoDB = {
       Version = "2012-10-17"
       Statement = [{
-        Sid      = "ReadStream"
-        Effect   = "Allow"
-        Resource = data.aws_dynamodb_table.table.stream_arn
-        Action = [
-          "dynamodb:DescribeStream",
-          "dynamodb:GetRecords",
-          "dynamodb:GetShardIterator",
-          "dynamodb:ListStreams",
+        Sid    = "DynamoDB"
+        Effect = "Allow"
+        Action = ["dynamodb:GetItem", "dynamodb:Query"]
+        Resource = [
+          data.aws_dynamodb_table.table.arn,
+          "${data.aws_dynamodb_table.table.arn}/index/*",
         ]
       }]
     }
-    states = {
+    EventBridge = {
+      Version = "2012-10-17"
+      Statement = [
+        {
+          Sid      = "InvokeHttp"
+          Effect   = "Allow"
+          Action   = "states:InvokeHTTPEndpoint"
+          Resource = "*"
+          Condition = {
+            StringEquals = { "states:HTTPMethod" = ["GET", "POST"] }
+            StringLike   = { "states:HTTPEndpoint" = "https://slack.com/api/*" }
+          }
+        },
+        {
+          Sid      = "GetConnection"
+          Effect   = "Allow"
+          Action   = "events:RetrieveConnectionCredentials"
+          Resource = aws_cloudwatch_event_connection.slack.arn
+        },
+        {
+          Sid      = "GetSecret"
+          Effect   = "Allow"
+          Action   = ["secretsmanager:DescribeSecret", "secretsmanager:GetSecretValue"]
+          Resource = aws_cloudwatch_event_connection.slack.secret_arn
+        }
+      ]
+    }
+    Lambda = {
       Version = "2012-10-17"
       Statement = [{
-        Sid      = "StartExection"
-        Effect   = "Allow"
-        Action   = "states:StartExecution"
-        Resource = aws_sfn_state_machine.states.arn
+        Sid    = "S3Presign"
+        Effect = "Allow"
+        Action = "lambda:InvokeFunction"
+        Resource = [
+          data.aws_lambda_function.s3_presign.arn,
+          data.aws_lambda_function.slice.arn,
+        ]
       }]
     }
   }
 
   name   = each.key
   policy = jsonencode(each.value)
-  role   = aws_iam_role.pipes.id
+  role   = aws_iam_role.states.id
 }
 
-resource "aws_pipes_pipe" "pipes" {
-  desired_state = "STOPPED"
-  name          = local.name
-  role_arn      = aws_iam_role.pipes.arn
-  source        = data.aws_dynamodb_table.table.stream_arn
-  target        = aws_sfn_state_machine.states.arn
+resource "aws_sfn_state_machine" "states" {
+  name     = local.name
+  role_arn = aws_iam_role.states.arn
 
-  log_configuration {
-    include_execution_data = []
-    level                  = "OFF"
-  }
-
-  source_parameters {
-    dynamodb_stream_parameters {
-      batch_size                    = 1
-      starting_position             = "LATEST"
-      maximum_record_age_in_seconds = -1
-      maximum_retry_attempts        = -1
-    }
-
-    filter_criteria {
-      filter {
-        pattern = jsonencode({
-          eventName = ["INSERT"]
-          dynamodb  = { Keys = { Kind = { S = ["reddit.post"] } } }
-        })
-      }
-    }
-  }
-
-  target_parameters {
-    step_function_state_machine_parameters {
-      invocation_type = "FIRE_AND_FORGET"
-    }
-  }
-
-  depends_on = [aws_iam_role_policy.pipes]
+  definition = jsonencode(yamldecode(templatefile("${path.module}/states.asl.yaml", {
+    connection_arn = aws_cloudwatch_event_connection.slack.arn
+    table_name     = data.aws_dynamodb_table.table.name
+  })))
 }
