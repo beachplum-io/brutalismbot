@@ -94,3 +94,19 @@ resource "aws_dynamodb_table" "table" {
     prevent_destroy = true
   }
 }
+
+resource "aws_dynamodb_table_item" "cursor" {
+  table_name = aws_dynamodb_table.table.name
+  hash_key   = aws_dynamodb_table.table.hash_key
+  range_key  = aws_dynamodb_table.table.range_key
+
+  item = jsonencode({
+    Id        = { S = "r/brutalism" }
+    Kind      = { S = "cursor" }
+    CreatedAt = { S = "1970-01-01T00:00:00Z" }
+  })
+
+  lifecycle {
+    ignore_changes = [item]
+  }
+}
